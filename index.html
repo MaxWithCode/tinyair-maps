@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>TinyAir Maps</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
   <style>
     :root {
       --g-blue: #1a73e8;
@@ -30,7 +30,6 @@
     }
     #map { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
 
-    /* Obere Suchleiste & Status-Chips */
     .top-float {
       position: fixed;
       top: max(10px, env(safe-area-inset-top));
@@ -80,7 +79,7 @@
     .chip-row {
       pointer-events: auto;
       display: flex;
-      gap: 6px;
+      gap: 5px;
       overflow-x: auto;
       scrollbar-width: none;
       padding-bottom: 2px;
@@ -90,13 +89,13 @@
       flex: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       background: var(--card);
       color: var(--txt);
       border: 0;
       border-radius: 20px;
-      padding: 7px 12px;
-      font-size: 12.5px;
+      padding: 6px 10px;
+      font-size: 11.5px;
       font-weight: 600;
       box-shadow: var(--shadow);
       cursor: pointer;
@@ -106,7 +105,6 @@
     .dot.warn { background: var(--g-amber); }
     .dot.bad { background: var(--g-red); }
 
-    /* Suchergebnisse Dropdown */
     .results-box {
       pointer-events: auto;
       background: var(--card);
@@ -122,10 +120,8 @@
       cursor: pointer;
     }
     .res-item:last-child { border-bottom: 0; }
-    .res-item:active { background: #f1f3f4; }
     .res-sub { display: block; font-size: 11.5px; color: var(--mut); margin-top: 2px; }
 
-    /* Warnbanner bei Smog / CO2 Hotspot */
     .warn-banner {
       pointer-events: auto;
       display: none;
@@ -145,7 +141,6 @@
     }
     .warn-title { font-weight: 700; display: block; margin-bottom: 2px; }
 
-    /* Rechte Floating-Buttons */
     .fab-col {
       position: fixed;
       right: 12px;
@@ -169,7 +164,6 @@
       cursor: pointer;
     }
 
-    /* Untere Live-Telemetrie & Routen-Karte */
     .bottom-card {
       position: fixed;
       left: 10px;
@@ -228,7 +222,6 @@
     .btn-send { background: var(--g-green); color: #fff; }
     .btn-stop { background: #f1f3f4; color: var(--txt); }
 
-    /* Modal fuer Firebase & OpenRouteService Einstellungen */
     .modal-bg {
       position: fixed;
       inset: 0;
@@ -275,8 +268,8 @@
     </div>
 
     <div class="chip-row">
-      <button id="bleBtn" class="chip"><span id="bleDot" class="dot"></span><span id="bleTxt">TinyAir verbinden</span></button>
-      <button id="cloudBtn" class="chip"><span id="cloudDot" class="dot"></span><span id="cloudTxt">24h-Cloud: Lokal</span></button>
+      <button id="bleBtn" class="chip"><span id="bleDot" class="dot"></span><span id="bleTxt">Verbinden</span></button>
+      <button id="cloudBtn" class="chip"><span id="cloudDot" class="dot warn"></span><span id="cloudTxt">Cloud lädt...</span></button>
       <button id="profileBtn" class="chip">🚶 Zu Fuß</button>
       <button id="setupBtn" class="chip">⚙️ Setup</button>
     </div>
@@ -318,84 +311,90 @@
     </div>
   </div>
 
-  <!-- Setup Modal -->
   <div id="setupModal" class="modal-bg">
     <div class="modal">
       <h3>24h-Cloud &amp; Alternativrouten</h3>
-      <p>Hier kannst du deine kostenlose <b>Firebase-Config</b> (für gemeinsames 24h-Teilen von PM2.5 &amp; CO2) und optional einen <b>OpenRouteService API-Key</b> (für automatische Umfahrungen um Hotspots) eintragen.</p>
+      <p>Dein Firebase-Projekt <b>tinyair-maps</b> ist bereits fest hinterlegt. Optional kannst du hier einen kostenlosen <b>OpenRouteService API-Key</b> für automatische Smog-Umleitungen eintragen.</p>
       <div class="field">
-        <label>Firebase Config (JSON aus den Firebase-Projekteinstellungen)</label>
-        <textarea id="fbInput" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+        <label>Firebase Config (bereits aktiv)</label>
+        <textarea id="fbInput" rows="4"></textarea>
       </div>
       <div class="field">
-        <label>OpenRouteService API-Key (optional, für automatische Umleitung)</label>
+        <label>OpenRouteService API-Key (optional)</label>
         <input id="orsInput" type="text" placeholder="5b3ce3597851110001cf6248..." />
       </div>
       <div class="modal-btns">
         <button id="closeModalBtn" class="btn-sm btn-stop">Abbrechen</button>
-        <button id="saveModalBtn" class="btn-sm btn-send">Speichern &amp; Starten</button>
+        <button id="saveModalBtn" class="btn-sm btn-send">Speichern</button>
       </div>
     </div>
   </div>
 
-  <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-    import {
-      getFirestore, collection, doc, setDoc, onSnapshot, query, where, Timestamp
-    } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+  <script>
+    const HARDCODED_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDb0V9oO8bKUX-7PXlpay6yIJy3JNp0tZc",
+      authDomain: "tinyair-maps.firebaseapp.com",
+      projectId: "tinyair-maps",
+      storageBucket: "tinyair-maps.firebasestorage.app",
+      messagingSenderId: "42299092392",
+      appId: "1:42299092392:web:58bf82285888bc5c0d019d",
+      measurementId: "G-0X3M5JWFE5"
+    };
+    const HARDCODED_ORS_KEY = "";
 
-    // =========================================================
-    // OPTIONAL: HIER FEST EINTRAGEN (ODER IN DER APP UNTER SETUP)
-    // =========================================================
-    const HARDCODED_FIREBASE_CONFIG = null;
-    // Beispiel:
-    // const HARDCODED_FIREBASE_CONFIG = {
-    //   apiKey: "DEIN_API_KEY",
-    //   authDomain: "dein-projekt.firebaseapp.com",
-    //   projectId: "dein-projekt",
-    //   appId: "1:123456:web:abcdef"
-    // };
-    const HARDCODED_ORS_KEY = ""; // Optionaler OpenRouteService Key
-
-    // Schwellenwerte fuer Warnungen & Farben (PM2.5 & CO2)
     const PM_WARN = 13, PM_HIGH = 35;
     const CO2_WARN = 1001, CO2_HIGH = 1400;
-    const TTL_MS = 24 * 60 * 60 * 1000; // exakt 24 Stunden
+    const TTL_MS = 24 * 60 * 60 * 1000;
 
-    // BLE UUIDs (passend zum ESP32 TinyAir-Nav)
     const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
     const CHAR_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
     const CHAR_TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 
-    // Zustand
     let userLat = 53.3672, userLon = 9.9823, userHeading = null, hasGps = false;
     let livePm25 = null, liveCo2 = null, liveTemp = null, liveHum = null;
     let bleDevice = null, rxChar = null, txChar = null, bleRxBuf = "";
     let lastGpsSent = 0, lastCloudUpload = 0, lastUploadLat = 0, lastUploadLon = 0;
-    let travelMode = "foot"; // "foot" oder "bike"
-    let db = null;
-    let activeReadings = new Map(); // id -> { lat, lon, pm25, co2, t, h, ts }
-    let currentDestination = null;  // { lat, lon, name }
-    let activeRouteCoords = [];     // [[lat, lon], ...]
+    let travelMode = "foot";
+    let fsApi = null, db = null;
+    let activeReadings = new Map();
+    let currentDestination = null;
+    let activeRouteCoords = [];
+    let map = null, communityLayer = null, routeLayer = null, userMarker = null;
 
-    // =========================================================
-    // KARTE INITIALISIEREN
-    // =========================================================
-    const map = L.map("map", { zoomControl: false }).setView([userLat, userLon], 15);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap"
-    }).addTo(map);
+    function showBanner(title, text, isClean = false) {
+      const b = document.getElementById("warnBanner");
+      b.className = isClean ? "warn-banner clean" : "warn-banner";
+      b.innerHTML = `<span class="warn-title">${title}</span>${text}`;
+      b.style.display = "block";
+    }
 
-    const communityLayer = L.layerGroup().addTo(map);
-    const routeLayer = L.layerGroup().addTo(map);
-    const userMarker = L.circleMarker([userLat, userLon], {
-      radius: 8, color: "#fff", weight: 2.5, fillColor: "#1a73e8", fillOpacity: 1
-    }).addTo(map).bindPopup("Dein Standort");
+    function initMap() {
+      if (typeof L === "undefined") {
+        showBanner("Kartenbibliothek blockiert", "Bitte VPN oder Werbeblocker für diese Seite deaktivieren und neu laden.");
+        return;
+      }
+      map = L.map("map", { zoomControl: false }).setView([userLat, userLon], 15);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap"
+      }).addTo(map);
 
-    // =========================================================
-    // HILFSFUNKTIONEN GEO & BEWERTUNG
-    // =========================================================
+      communityLayer = L.layerGroup().addTo(map);
+      routeLayer = L.layerGroup().addTo(map);
+      userMarker = L.circleMarker([userLat, userLon], {
+        radius: 8, color: "#fff", weight: 2.5, fillColor: "#1a73e8", fillOpacity: 1
+      }).addTo(map).bindPopup("Dein Standort");
+
+      map.on("click", (e) => {
+        document.getElementById("resultsBox").style.display = "none";
+        planRoute({
+          lat: e.latlng.lat,
+          lon: e.latlng.lng,
+          name: `Kartenpunkt (${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)})`
+        }, true);
+      });
+    }
+
     function haversineMeters(lat1, lon1, lat2, lon2) {
       const R = 6371000;
       const toRad = d => d * Math.PI / 180;
@@ -405,7 +404,6 @@
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
-    // Kuerzester Abstand eines Punktes P zu einer Linie AB in Metern
     function pointToSegmentMeters(pLat, pLon, aLat, aLon, bLat, bLon) {
       const cosLat = Math.cos(pLat * Math.PI / 180);
       const px = pLon * 111320 * cosLat, py = pLat * 110540;
@@ -415,19 +413,14 @@
       const len2 = dx * dx + dy * dy;
       let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
       t = Math.max(0, Math.min(1, t));
-      const cx = ax + t * dx, cy = ay + t * dy;
-      return Math.hypot(px - cx, py - cy);
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
     }
 
     function classifyAir(pm25, co2) {
       const pm = Number(pm25) || 0;
       const c2 = Number(co2) || 0;
-      if (pm >= PM_HIGH || c2 > CO2_HIGH) {
-        return { level: "high", color: "#d93025", label: "Hohe Belastung" };
-      }
-      if (pm >= PM_WARN || c2 >= CO2_WARN) {
-        return { level: "warn", color: "#f9ab00", label: "Erhöhte Werte" };
-      }
+      if (pm >= PM_HIGH || c2 > CO2_HIGH) return { level: "high", color: "#d93025", label: "Hohe Belastung" };
+      if (pm >= PM_WARN || c2 >= CO2_WARN) return { level: "warn", color: "#f9ab00", label: "Erhöhte Werte" };
       return { level: "good", color: "#1e8e3e", label: "Gute Luft" };
     }
 
@@ -436,19 +429,15 @@
       if (mins < 1) return "gerade eben";
       if (mins < 60) return `vor ${mins} Min.`;
       const hrs = Math.floor(mins / 60);
-      const rem = mins % 60;
-      return `vor ${hrs} Std. ${rem} Min.`;
+      return `vor ${hrs} Std. ${mins % 60} Min.`;
     }
 
-    // =========================================================
-    // 24H-DATENBANK (FIREBASE FIRESTORE + LOKALER SPEICHER)
-    // =========================================================
     function getSavedFirebaseConfig() {
-      if (HARDCODED_FIREBASE_CONFIG) return HARDCODED_FIREBASE_CONFIG;
       try {
         const raw = localStorage.getItem("tinyair_fb_cfg");
-        return raw ? JSON.parse(raw) : null;
-      } catch { return null; }
+        if (raw) return JSON.parse(raw);
+      } catch {}
+      return HARDCODED_FIREBASE_CONFIG;
     }
 
     function getOrsKey() {
@@ -470,7 +459,7 @@
       localStorage.setItem("tinyair_local_pts", JSON.stringify(arr.slice(-300)));
     }
 
-    function initCloud() {
+    async function initCloud() {
       loadLocalCache();
       const cfg = getSavedFirebaseConfig();
       const cloudDot = document.getElementById("cloudDot");
@@ -478,22 +467,32 @@
 
       if (!cfg || !cfg.projectId) {
         cloudDot.className = "dot warn";
-        cloudTxt.textContent = "24h-Cloud: Lokal";
+        cloudTxt.textContent = "Cloud: Lokal";
         return;
       }
 
       try {
-        const app = initializeApp(cfg);
-        db = getFirestore(app);
-        cloudDot.className = "dot ok";
-        cloudTxt.textContent = "24h-Cloud: Live";
+        let appMod, storeMod;
+        try {
+          appMod = await import("https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js");
+          storeMod = await import("https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js");
+        } catch {
+          appMod = await import("https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js");
+          storeMod = await import("https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js");
+        }
 
-        // Echtzeit-Listener auf alle Messpunkte der letzten 24 Stunden
-        const q = query(
-          collection(db, "air_readings"),
-          where("expireAt", ">", Timestamp.now())
+        const app = appMod.initializeApp(cfg);
+        db = storeMod.getFirestore(app);
+        fsApi = storeMod;
+
+        const q = storeMod.query(
+          storeMod.collection(db, "air_readings"),
+          storeMod.where("expireAt", ">", storeMod.Timestamp.now())
         );
-        onSnapshot(q, (snap) => {
+
+        storeMod.onSnapshot(q, (snap) => {
+          cloudDot.className = "dot ok";
+          cloudTxt.textContent = "24h-Cloud: Live";
           const cutoff = Date.now() - TTL_MS;
           activeReadings.clear();
           snap.forEach((d) => {
@@ -506,18 +505,16 @@
           renderCommunityPoints();
           if (currentDestination) planRoute(currentDestination, false);
         }, (err) => {
-          console.warn("Firestore Listener Fehler:", err);
           cloudDot.className = "dot bad";
-          cloudTxt.textContent = "Cloud-Fehler";
+          cloudTxt.textContent = "Cloud: Blockiert";
+          showBanner("Firestore-Zugriff blockiert", "Prüfe in Firebase unter Firestore → Regeln, ob Lesen/Schreiben erlaubt ist (" + err.code + ").");
         });
       } catch (e) {
-        console.error(e);
-        cloudDot.className = "dot bad";
-        cloudTxt.textContent = "Config ungültig";
+        cloudDot.className = "dot warn";
+        cloudTxt.textContent = "Cloud: Offline";
       }
     }
 
-    // Entfernt abgelaufene Punkte (> 24h) alle 30 Sekunden automatisch
     setInterval(() => {
       const cutoff = Date.now() - TTL_MS;
       let removed = false;
@@ -534,13 +531,14 @@
     }, 30000);
 
     function renderCommunityPoints() {
-      communityLayer.clearLayers();
       const cutoff = Date.now() - TTL_MS;
       let count = 0;
+      if (communityLayer) communityLayer.clearLayers();
 
       activeReadings.forEach((p) => {
         if (!p.ts || p.ts <= cutoff) return;
         count++;
+        if (!communityLayer) return;
         const info = classifyAir(p.pm25, p.co2);
         const radius = info.level === "high" ? 11 : (info.level === "warn" ? 9 : 7);
 
@@ -553,13 +551,13 @@
         });
 
         const restStd = Math.max(1, Math.ceil((p.ts + TTL_MS - Date.now()) / 3600000));
-        circle.bindPopup(`
-          <b>${info.label}</b><br>
-          PM2.5: <b>${p.pm25 ?? "--"} µg/m³</b><br>
-          CO2: <b>${p.co2 ?? "--"} ppm</b><br>
-          ${p.t != null ? `Temp: ${p.t}°C · Luftf.: ${p.h ?? "--"}%<br>` : ""}
-          <small>Erfasst ${formatAge(p.ts)} (noch ~${restStd} Std. sichtbar)</small>
-        `);
+        circle.bindPopup(
+          `<b>${info.label}</b><br>` +
+          `PM2.5: <b>${p.pm25 ?? "--"} µg/m³</b><br>` +
+          `CO2: <b>${p.co2 ?? "--"} ppm</b><br>` +
+          `${p.t != null ? `Temp: ${p.t}°C · Luftf.: ${p.h ?? "--"}%<br>` : ""}` +
+          `<small>Erfasst ${formatAge(p.ts)} (noch ~${restStd} Std. sichtbar)</small>`
+        );
         circle.addTo(communityLayer);
       });
 
@@ -572,16 +570,368 @@
 
       const now = Date.now();
       const moved = haversineMeters(lastUploadLat, lastUploadLon, userLat, userLon);
-      // Alle 25 Sekunden oder alle 20 Meter Bewegung speichern
       if (now - lastCloudUpload < 25000 && moved < 20) return;
 
       lastCloudUpload = now;
       lastUploadLat = userLat;
       lastUploadLon = userLon;
 
-      // ~20-Meter-Rasterzelle, damit nahe Punkte sauber aktualisiert werden
       const cellLat = Math.round(userLat * 5000);
       const cellLon = Math.round(userLon * 5000);
       const docId = `cell_${cellLat}_${cellLon}`;
 
-      
+      const entry = {
+        id: docId,
+        lat: Number(userLat.toFixed(6)),
+        lon: Number(userLon.toFixed(6)),
+        pm25: Number(livePm25) || 0,
+        co2: Number(liveCo2) || 0,
+        t: liveTemp != null ? Number(liveTemp) : null,
+        h: liveHum != null ? Number(liveHum) : null,
+        ts: now
+      };
+
+      activeReadings.set(docId, entry);
+      saveLocalCache();
+      renderCommunityPoints();
+
+      if (db && fsApi) {
+        try {
+          await fsApi.setDoc(fsApi.doc(db, "air_readings", docId), {
+            ...entry,
+            expireAt: fsApi.Timestamp.fromMillis(now + TTL_MS)
+          });
+        } catch (e) {
+          console.warn("Cloud-Upload:", e);
+        }
+      }
+    }
+
+    async function sendBleLine(line) {
+      if (!rxChar) return;
+      const data = new TextEncoder().encode(line);
+      for (let i = 0; i < data.length; i += 20) {
+        const chunk = data.slice(i, i + 20);
+        if (rxChar.properties.writeWithoutResponse) {
+          await rxChar.writeValueWithoutResponse(chunk);
+        } else {
+          await rxChar.writeValue(chunk);
+        }
+      }
+    }
+
+    async function connectBle() {
+      if (!navigator.bluetooth) {
+        alert("Dein Browser unterstützt kein Web Bluetooth. Bitte öffne die Seite in Google Chrome.");
+        return;
+      }
+      try {
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "TinyAir" }],
+          optionalServices: [SERVICE_UUID]
+        });
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          rxChar = null;
+          txChar = null;
+          document.getElementById("bleDot").className = "dot bad";
+          document.getElementById("bleTxt").textContent = "Getrennt";
+        });
+
+        const server = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        rxChar = await service.getCharacteristic(CHAR_RX_UUID);
+        txChar = await service.getCharacteristic(CHAR_TX_UUID);
+
+        await txChar.startNotifications();
+        txChar.addEventListener("characteristicvaluechanged", (ev) => {
+          bleRxBuf += new TextDecoder().decode(ev.target.value);
+          let nl;
+          while ((nl = bleRxBuf.indexOf("\n")) >= 0) {
+            const line = bleRxBuf.slice(0, nl).trim();
+            bleRxBuf = bleRxBuf.slice(nl + 1);
+            if (line.startsWith("{")) handleEspTelemetry(line);
+          }
+        });
+
+        document.getElementById("bleDot").className = "dot ok";
+        document.getElementById("bleTxt").textContent = "Verbunden";
+
+        if (hasGps) {
+          const hd = userHeading != null ? `,${Math.round(userHeading)}` : "";
+          await sendBleLine(`G:${userLat.toFixed(6)},${userLon.toFixed(6)}${hd}\n`);
+        }
+        if (activeRouteCoords.length > 0 && currentDestination) {
+          await sendRouteToEsp(currentDestination.name, activeRouteCoords);
+        }
+      } catch (e) {
+        console.warn("BLE:", e);
+      }
+    }
+
+    function handleEspTelemetry(jsonStr) {
+      try {
+        const d = JSON.parse(jsonStr);
+        if (typeof d.pm25 === "number") {
+          livePm25 = d.pm25;
+          document.getElementById("valPm").innerHTML = `${livePm25} <span class="s-unit">µg/m³</span>`;
+        }
+        if (typeof d.co2 === "number") {
+          liveCo2 = d.co2;
+          document.getElementById("valCo2").innerHTML = `${liveCo2} <span class="s-unit">ppm</span>`;
+        }
+        if (typeof d.t === "number") liveTemp = d.t;
+        if (typeof d.h === "number") liveHum = d.h;
+        maybeRecordMeasurement();
+      } catch {}
+    }
+
+    async function sendRouteToEsp(name, latLngList) {
+      if (!rxChar || !latLngList || latLngList.length === 0) return;
+      const step = Math.max(1, Math.ceil(latLngList.length / 22));
+      const sampled = [];
+      for (let i = 0; i < latLngList.length; i += step) sampled.push(latLngList[i]);
+      const last = latLngList[latLngList.length - 1];
+      if (sampled[sampled.length - 1] !== last) sampled.push(last);
+
+      const cleanName = name.replace(/[|;\r\n]/g, " ").slice(0, 24);
+      const ptsStr = sampled.map(p => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";");
+      await sendBleLine(`R:${cleanName}|${ptsStr}\n`);
+    }
+
+    function getHotspotsAlongRoute(coords) {
+      const cutoff = Date.now() - TTL_MS;
+      const hits = [];
+      activeReadings.forEach((p) => {
+        if (!p.ts || p.ts <= cutoff) return;
+        if (classifyAir(p.pm25, p.co2).level !== "high") return;
+        for (let i = 0; i < coords.length - 1; i++) {
+          if (pointToSegmentMeters(p.lat, p.lon, coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1]) <= 65) {
+            hits.push(p);
+            break;
+          }
+        }
+      });
+      return hits;
+    }
+
+    function buildAvoidMultiPolygon(hotspots) {
+      const dLat = 0.00032, dLon = 0.00052;
+      return {
+        type: "MultiPolygon",
+        coordinates: hotspots.map((h) => [[
+          [h.lon - dLon, h.lat - dLat],
+          [h.lon + dLon, h.lat - dLat],
+          [h.lon + dLon, h.lat + dLat],
+          [h.lon - dLon, h.lat + dLat],
+          [h.lon - dLon, h.lat - dLat]
+        ]])
+      };
+    }
+
+    async function fetchStandardRoute(startLat, startLon, endLat, endLon) {
+      const prof = travelMode === "bike" ? "bike" : "foot";
+      const url = `https://router.project-osrm.org/route/v1/${prof}/${startLon},${startLat};${endLon},${endLat}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!data.routes || !data.routes[0]) throw new Error("Keine Route gefunden");
+      const r = data.routes[0];
+      return {
+        coords: r.geometry.coordinates.map(c => [c[1], c[0]]),
+        distance: r.distance,
+        duration: r.duration
+      };
+    }
+
+    async function fetchOrsCleanRoute(startLat, startLon, endLat, endLon, hotspots, orsKey) {
+      const prof = travelMode === "bike" ? "cycling-regular" : "foot-walking";
+      const res = await fetch(`https://api.openrouteservice.org/v2/directions/${prof}/geojson`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": orsKey },
+        body: JSON.stringify({
+          coordinates: [[startLon, startLat], [endLon, endLat]],
+          options: { avoid_polygons: buildAvoidMultiPolygon(hotspots) }
+        })
+      });
+      if (!res.ok) throw new Error("ORS Umfahrung nicht verfügbar");
+      const data = await res.json();
+      const feat = data.features[0];
+      return {
+        coords: feat.geometry.coordinates.map(c => [c[1], c[0]]),
+        distance: feat.properties.summary.distance,
+        duration: feat.properties.summary.duration
+      };
+    }
+
+    async function planRoute(dest, sendToEsp = true) {
+      currentDestination = dest;
+      if (routeLayer) routeLayer.clearLayers();
+      document.getElementById("warnBanner").style.display = "none";
+
+      try {
+        const baseRoute = await fetchStandardRoute(userLat, userLon, dest.lat, dest.lon);
+        const hits = getHotspotsAlongRoute(baseRoute.coords);
+        let chosenRoute = baseRoute;
+
+        if (hits.length > 0) {
+          const maxPm = Math.max(...hits.map(h => h.pm25 || 0));
+          const maxCo2 = Math.max(...hits.map(h => h.co2 || 0));
+          const orsKey = getOrsKey();
+
+          if (orsKey) {
+            try {
+              const altRoute = await fetchOrsCleanRoute(userLat, userLon, dest.lat, dest.lon, hits, orsKey);
+              if (routeLayer) L.polyline(baseRoute.coords, { color: "#d93025", weight: 4, dashArray: "6,8", opacity: 0.75 }).addTo(routeLayer);
+              chosenRoute = altRoute;
+              showBanner("✓ Saubere Alternativroute aktiv", `Belastete Zone (PM2.5: ${maxPm} µg/m³, CO2: ${maxCo2} ppm) wird umfahren.`, true);
+            } catch {
+              showBanner("⚠️ Luftwarnung auf der Route", `Hotspot voraus (PM2.5: ${maxPm} µg/m³, CO2: ${maxCo2} ppm).`);
+            }
+          } else {
+            showBanner("⚠️ Luftwarnung auf der Route", `Hotspot voraus (PM2.5: ${maxPm} µg/m³, CO2: ${maxCo2} ppm).`);
+          }
+        }
+
+        if (map && routeLayer) {
+          const lineColor = hits.length > 0 && chosenRoute === baseRoute ? "#d93025" : "#1e8e3e";
+          const poly = L.polyline(chosenRoute.coords, { color: lineColor, weight: 6, opacity: 0.9 }).addTo(routeLayer);
+          L.marker([dest.lat, dest.lon]).addTo(routeLayer).bindPopup(`<b>${dest.name}</b>`);
+          map.fitBounds(poly.getBounds(), { padding: [70, 70] });
+        }
+
+        activeRouteCoords = chosenRoute.coords;
+        const km = chosenRoute.distance >= 1000
+          ? `${(chosenRoute.distance / 1000).toFixed(1)} km`
+          : `${Math.round(chosenRoute.distance)} m`;
+        const mins = Math.max(1, Math.round(chosenRoute.duration / 60));
+
+        document.getElementById("routeName").textContent = dest.name;
+        document.getElementById("routeMeta").textContent = `${km} · ca. ${mins} Min. (${travelMode === "bike" ? "Rad" : "Zu Fuß"})`;
+        document.getElementById("routeBar").style.display = "flex";
+
+        if (sendToEsp && rxChar) {
+          await sendRouteToEsp(dest.name, activeRouteCoords);
+        }
+      } catch (e) {
+        alert("Route konnte nicht berechnet werden: " + e.message);
+      }
+    }
+
+    async function searchPlaces() {
+      const q = document.getElementById("searchInput").value.trim();
+      const box = document.getElementById("resultsBox");
+      if (!q) return;
+
+      box.innerHTML = `<div class="res-item">Suche läuft...</div>`;
+      box.style.display = "block";
+
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=de&q=${encodeURIComponent(q)}`;
+        const res = await fetch(url, { headers: { "Accept-Language": "de" } });
+        const list = await res.json();
+        if (!list.length) {
+          box.innerHTML = `<div class="res-item">Kein Treffer gefunden.</div>`;
+          return;
+        }
+        box.innerHTML = "";
+        list.forEach((item) => {
+          const parts = item.display_name.split(",");
+          const title = parts[0].trim();
+          const sub = parts.slice(1, 3).join(",").trim();
+          const div = document.createElement("div");
+          div.className = "res-item";
+          div.innerHTML = `<b>${title}</b><span class="res-sub">${sub}</span>`;
+          div.onclick = () => {
+            box.style.display = "none";
+            document.getElementById("searchInput").value = title;
+            planRoute({ lat: parseFloat(item.lat), lon: parseFloat(item.lon), name: title }, true);
+          };
+          box.appendChild(div);
+        });
+      } catch {
+        box.innerHTML = `<div class="res-item">Suchfehler – bitte erneut versuchen.</div>`;
+      }
+    }
+
+    if ("geolocation" in navigator) {
+      navigator.geolocation.watchPosition((pos) => {
+        const firstFix = !hasGps;
+        userLat = pos.coords.latitude;
+        userLon = pos.coords.longitude;
+        if (typeof pos.coords.heading === "number" && !Number.isNaN(pos.coords.heading)) {
+          userHeading = pos.coords.heading;
+        }
+        hasGps = true;
+        if (userMarker) userMarker.setLatLng([userLat, userLon]);
+        if (firstFix && map) map.setView([userLat, userLon], 16);
+
+        maybeRecordMeasurement();
+
+        const now = Date.now();
+        if (rxChar && now - lastGpsSent >= 1500) {
+          lastGpsSent = now;
+          const hd = userHeading != null ? `,${Math.round(userHeading)}` : "";
+          sendBleLine(`G:${userLat.toFixed(6)},${userLon.toFixed(6)}${hd}\n`).catch(() => {});
+        }
+      }, () => {}, { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 });
+    }
+
+    document.getElementById("bleBtn").onclick = connectBle;
+    document.getElementById("searchBtn").onclick = searchPlaces;
+    document.getElementById("searchInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") searchPlaces();
+    });
+    document.getElementById("locateBtn").onclick = () => { if (map) map.setView([userLat, userLon], 16); };
+    document.getElementById("legendBtn").onclick = () => {
+      alert(
+        "Farblegende (24h-Messwerte):\n\n" +
+        "🟢 Grün: PM2.5 ≤ 12 µg/m³ & CO2 ≤ 1000 ppm\n" +
+        "🟡 Gelb: PM2.5 13–34 µg/m³ oder CO2 1001–1400 ppm\n" +
+        "🔴 Rot (Hotspot): PM2.5 ≥ 35 µg/m³ oder CO2 > 1400 ppm\n\n" +
+        "Alle Werte verschwinden automatisch nach 24 Stunden."
+      );
+    };
+    document.getElementById("profileBtn").onclick = () => {
+      travelMode = travelMode === "foot" ? "bike" : "foot";
+      document.getElementById("profileBtn").textContent = travelMode === "foot" ? "🚶 Zu Fuß" : "🚲 Fahrrad";
+      if (currentDestination) planRoute(currentDestination, true);
+    };
+    document.getElementById("resendBtn").onclick = () => {
+      if (currentDestination && activeRouteCoords.length) sendRouteToEsp(currentDestination.name, activeRouteCoords);
+    };
+    document.getElementById("clearRouteBtn").onclick = () => {
+      currentDestination = null;
+      activeRouteCoords = [];
+      if (routeLayer) routeLayer.clearLayers();
+      document.getElementById("routeBar").style.display = "none";
+      document.getElementById("warnBanner").style.display = "none";
+    };
+
+    const modal = document.getElementById("setupModal");
+    document.getElementById("setupBtn").onclick = () => {
+      const cfg = getSavedFirebaseConfig();
+      document.getElementById("fbInput").value = cfg ? JSON.stringify(cfg, null, 2) : "";
+      document.getElementById("orsInput").value = getOrsKey();
+      modal.style.display = "flex";
+    };
+    document.getElementById("closeModalBtn").onclick = () => { modal.style.display = "none"; };
+    document.getElementById("saveModalBtn").onclick = () => {
+      const fbRaw = document.getElementById("fbInput").value.trim();
+      const orsRaw = document.getElementById("orsInput").value.trim();
+      if (fbRaw) {
+        try {
+          JSON.parse(fbRaw);
+          localStorage.setItem("tinyair_fb_cfg", fbRaw);
+        } catch {
+          alert("Bitte gültiges JSON eingeben.");
+          return;
+        }
+      }
+      localStorage.setItem("tinyair_ors_key", orsRaw);
+      location.reload();
+    };
+
+    initMap();
+    initCloud();
+  </script>
+</body>
+</html>
