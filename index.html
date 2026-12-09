@@ -353,6 +353,8 @@
     let userLat = 53.3672, userLon = 9.9823, userHeading = null, hasGps = false;
     let livePm25 = null, liveCo2 = null, liveTemp = null, liveHum = null;
     let bleDevice = null, rxChar = null, txChar = null, bleRxBuf = "";
+    let bleConnecting = false, manualDisconnect = false, reconnectTimer = null;
+    let bleWriteQueue = Promise.resolve();
     let lastGpsSent = 0, lastCloudUpload = 0, lastUploadLat = 0, lastUploadLon = 0;
     let travelMode = "foot";
     let fsApi = null, db = null;
@@ -366,6 +368,11 @@
       b.className = isClean ? "warn-banner clean" : "warn-banner";
       b.innerHTML = `<span class="warn-title">${title}</span>${text}`;
       b.style.display = "block";
+    }
+
+    function setBleUi(state, text) {
+      document.getElementById("bleDot").className = state ? `dot ${state}` : "dot";
+      document.getElementById("bleTxt").textContent = text;
     }
 
     function initMap() {
@@ -607,54 +614,83 @@
       }
     }
 
-    async function sendBleLine(line) {
-      if (!rxChar) return;
+    // =========================================================
+    // SMOOTH BLUETOOTH (AUTO-CONNECT, RECONNECT & QUEUE)
+    // =========================================================
+    function sendBleLine(line) {
+      if (!rxChar) return Promise.resolve();
       const data = new TextEncoder().encode(line);
-      for (let i = 0; i < data.length; i += 20) {
-        const chunk = data.slice(i, i + 20);
-        if (rxChar.properties.writeWithoutResponse) {
-          await rxChar.writeValueWithoutResponse(chunk);
-        } else {
-          await rxChar.writeValue(chunk);
+      bleWriteQueue = bleWriteQueue.then(async () => {
+        if (!rxChar) return;
+        for (let i = 0; i < data.length; i += 20) {
+          const chunk = data.slice(i, i + 20);
+          if (rxChar.properties.writeWithoutResponse) {
+            await rxChar.writeValueWithoutResponse(chunk);
+          } else {
+            await rxChar.writeValue(chunk);
+          }
         }
-      }
+      }).catch((e) => console.warn("BLE Write:", e));
+      return bleWriteQueue;
     }
 
-    async function connectBle() {
-      if (!navigator.bluetooth) {
-        alert("Dein Browser unterstützt kein Web Bluetooth. Bitte öffne die Seite in Google Chrome.");
+    function onBleDisconnected() {
+      rxChar = null;
+      txChar = null;
+      if (manualDisconnect) {
+        setBleUi("", "Verbinden");
         return;
       }
-      try {
-        bleDevice = await navigator.bluetooth.requestDevice({
-          filters: [{ namePrefix: "TinyAir" }],
-          optionalServices: [SERVICE_UUID]
-        });
-        bleDevice.addEventListener("gattserverdisconnected", () => {
-          rxChar = null;
-          txChar = null;
-          document.getElementById("bleDot").className = "dot bad";
-          document.getElementById("bleTxt").textContent = "Getrennt";
-        });
+      setBleUi("warn", "Verbinde...");
+      scheduleReconnect();
+    }
 
-        const server = await bleDevice.gatt.connect();
+    function scheduleReconnect(attempt = 1) {
+      if (reconnectTimer || manualDisconnect || !bleDevice || attempt > 15) {
+        if (attempt > 15) setBleUi("bad", "Getrennt");
+        return;
+      }
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = null;
+        if (rxChar || manualDisconnect || !bleDevice) return;
+        const ok = await connectToDevice(bleDevice, true);
+        if (!ok) scheduleReconnect(attempt + 1);
+      }, 2000);
+    }
+
+    async function connectToDevice(device, silent = false) {
+      if (bleConnecting) return false;
+      bleConnecting = true;
+      manualDisconnect = false;
+      if (!silent) setBleUi("warn", "Verbinde...");
+
+      try {
+        if (!device._tinyListenerAttached) {
+          device.addEventListener("gattserverdisconnected", onBleDisconnected);
+          device._tinyListenerAttached = true;
+        }
+        bleDevice = device;
+
+        const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
         const service = await server.getPrimaryService(SERVICE_UUID);
         rxChar = await service.getCharacteristic(CHAR_RX_UUID);
         txChar = await service.getCharacteristic(CHAR_TX_UUID);
 
         await txChar.startNotifications();
-        txChar.addEventListener("characteristicvaluechanged", (ev) => {
-          bleRxBuf += new TextDecoder().decode(ev.target.value);
-          let nl;
-          while ((nl = bleRxBuf.indexOf("\n")) >= 0) {
-            const line = bleRxBuf.slice(0, nl).trim();
-            bleRxBuf = bleRxBuf.slice(nl + 1);
-            if (line.startsWith("{")) handleEspTelemetry(line);
-          }
-        });
+        if (!txChar._tinyNotifyAttached) {
+          txChar.addEventListener("characteristicvaluechanged", (ev) => {
+            bleRxBuf += new TextDecoder().decode(ev.target.value);
+            let nl;
+            while ((nl = bleRxBuf.indexOf("\n")) >= 0) {
+              const line = bleRxBuf.slice(0, nl).trim();
+              bleRxBuf = bleRxBuf.slice(nl + 1);
+              if (line.startsWith("{")) handleEspTelemetry(line);
+            }
+          });
+          txChar._tinyNotifyAttached = true;
+        }
 
-        document.getElementById("bleDot").className = "dot ok";
-        document.getElementById("bleTxt").textContent = "Verbunden";
+        setBleUi("ok", "Verbunden");
 
         if (hasGps) {
           const hd = userHeading != null ? `,${Math.round(userHeading)}` : "";
@@ -663,10 +699,73 @@
         if (activeRouteCoords.length > 0 && currentDestination) {
           await sendRouteToEsp(currentDestination.name, activeRouteCoords);
         }
+        return true;
       } catch (e) {
-        console.warn("BLE:", e);
+        rxChar = null;
+        txChar = null;
+        if (!silent) setBleUi("", "Verbinden");
+        return false;
+      } finally {
+        bleConnecting = false;
       }
     }
+
+    async function tryAutoConnectKnownDevice() {
+      if (!navigator.bluetooth || !navigator.bluetooth.getDevices) return false;
+      try {
+        const devices = await navigator.bluetooth.getDevices();
+        const tiny = devices.find(d => d.name && d.name.startsWith("TinyAir"));
+        if (tiny) {
+          setBleUi("warn", "Suche TinyAir...");
+          const ok = await connectToDevice(tiny, true);
+          if (!ok) setBleUi("", "Verbinden");
+          return ok;
+        }
+      } catch {}
+      return false;
+    }
+
+    async function handleBleButtonClick() {
+      if (!navigator.bluetooth) {
+        alert("Dein Browser unterstützt kein Web Bluetooth. Bitte öffne die Seite in Google Chrome.");
+        return;
+      }
+
+      if (rxChar && bleDevice && bleDevice.gatt.connected) {
+        manualDisconnect = true;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+        bleDevice.gatt.disconnect();
+        rxChar = null;
+        txChar = null;
+        setBleUi("", "Verbinden");
+        return;
+      }
+
+      if (bleDevice) {
+        const ok = await connectToDevice(bleDevice, false);
+        if (ok) return;
+      } else {
+        const ok = await tryAutoConnectKnownDevice();
+        if (ok) return;
+      }
+
+      try {
+        const picked = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "TinyAir" }],
+          optionalServices: [SERVICE_UUID]
+        });
+        await connectToDevice(picked, false);
+      } catch (e) {
+        setBleUi("", "Verbinden");
+      }
+    }
+
+    window.addEventListener("pagehide", () => {
+      manualDisconnect = true;
+      if (bleDevice && bleDevice.gatt && bleDevice.gatt.connected) {
+        try { bleDevice.gatt.disconnect(); } catch {}
+      }
+    });
 
     function handleEspTelemetry(jsonStr) {
       try {
@@ -870,12 +969,12 @@
         if (rxChar && now - lastGpsSent >= 1500) {
           lastGpsSent = now;
           const hd = userHeading != null ? `,${Math.round(userHeading)}` : "";
-          sendBleLine(`G:${userLat.toFixed(6)},${userLon.toFixed(6)}${hd}\n`).catch(() => {});
+          sendBleLine(`G:${userLat.toFixed(6)},${userLon.toFixed(6)}${hd}\n`);
         }
       }, () => {}, { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 });
     }
 
-    document.getElementById("bleBtn").onclick = connectBle;
+    document.getElementById("bleBtn").onclick = handleBleButtonClick;
     document.getElementById("searchBtn").onclick = searchPlaces;
     document.getElementById("searchInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter") searchPlaces();
@@ -932,6 +1031,7 @@
 
     initMap();
     initCloud();
+    tryAutoConnectKnownDevice();
   </script>
 </body>
 </html>
