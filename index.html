@@ -220,6 +220,7 @@
       cursor: pointer;
     }
     .btn-send { background: var(--g-green); color: #fff; }
+    .btn-blue { background: var(--g-blue); color: #fff; }
     .btn-stop { background: #f1f3f4; color: var(--txt); }
 
     .modal-bg {
@@ -243,9 +244,11 @@
       box-shadow: var(--shadow);
     }
     .modal h3 { margin: 0 0 6px; font-size: 17px; }
-    .modal p { margin: 0 0 12px; font-size: 12.5px; color: var(--mut); line-height: 1.4; }
+    .modal h4 { margin: 14px 0 6px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+    .modal p { margin: 0 0 10px; font-size: 12.5px; color: var(--mut); line-height: 1.4; }
     .field { margin-bottom: 10px; }
     .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+    .field-row { display: flex; gap: 6px; }
     .field input, .field textarea {
       width: 100%;
       border: 1px solid #dadce0;
@@ -254,7 +257,28 @@
       font-size: 13px;
       font-family: inherit;
     }
-    .modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+    .dev-list {
+      border: 1px solid #dadce0;
+      border-radius: 12px;
+      padding: 6px;
+      margin-top: 8px;
+      max-height: 170px;
+      overflow-y: auto;
+      background: #f8f9fa;
+    }
+    .dev-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .dev-item:last-child { border-bottom: 0; }
+    .dev-item input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--g-green); flex: none; }
+    .dev-meta { display: block; font-size: 11px; color: var(--mut); }
+    .modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
   </style>
 </head>
 <body>
@@ -311,21 +335,36 @@
     </div>
   </div>
 
+  <!-- Setup Modal: Govee Luftreiniger, Firebase & ORS -->
   <div id="setupModal" class="modal-bg">
     <div class="modal">
-      <h3>24h-Cloud &amp; Alternativrouten</h3>
-      <p>Dein Firebase-Projekt <b>tinyair-maps</b> ist bereits fest hinterlegt. Optional kannst du hier einen kostenlosen <b>OpenRouteService API-Key</b> für automatische Smog-Umleitungen eintragen.</p>
+      <h3>Mein Luftreiniger (Govee)</h3>
+      <p>Gib deinen eigenen <b>Govee API-Key</b> ein, lade deine Geräte und wähle aus, welche Luftreiniger dein ESP32 bei Feinstaub automatisch steuern soll.</p>
+
       <div class="field">
-        <label>Firebase Config (bereits aktiv)</label>
-        <textarea id="fbInput" rows="4"></textarea>
+        <label>Govee API-Key</label>
+        <div class="field-row">
+          <input id="goveeKeyInput" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+          <button id="fetchGoveeBtn" type="button" class="btn-sm btn-blue" style="flex:none;">Geräte laden</button>
+        </div>
       </div>
+
+      <div id="goveeStatus" style="font-size:12px;color:var(--mut);margin-bottom:4px;"></div>
+      <div id="goveeDevList" class="dev-list" style="display:none;"></div>
+
+      <h4>24h-Cloud &amp; Alternativrouten</h4>
       <div class="field">
-        <label>OpenRouteService API-Key (optional)</label>
+        <label>OpenRouteService API-Key (optional, für Smog-Umleitung)</label>
         <input id="orsInput" type="text" placeholder="5b3ce3597851110001cf6248..." />
       </div>
+      <div class="field">
+        <label>Firebase Config (bereits aktiv)</label>
+        <textarea id="fbInput" rows="3"></textarea>
+      </div>
+
       <div class="modal-btns">
         <button id="closeModalBtn" class="btn-sm btn-stop">Abbrechen</button>
-        <button id="saveModalBtn" class="btn-sm btn-send">Speichern</button>
+        <button id="saveModalBtn" class="btn-sm btn-send">Speichern &amp; an ESP32</button>
       </div>
     </div>
   </div>
@@ -363,6 +402,8 @@
     let activeRouteCoords = [];
     let map = null, communityLayer = null, routeLayer = null, userMarker = null;
 
+    let loadedGoveeDevices = [];
+
     function showBanner(title, text, isClean = false) {
       const b = document.getElementById("warnBanner");
       b.className = isClean ? "warn-banner clean" : "warn-banner";
@@ -373,6 +414,98 @@
     function setBleUi(state, text) {
       document.getElementById("bleDot").className = state ? `dot ${state}` : "dot";
       document.getElementById("bleTxt").textContent = text;
+    }
+
+    function loadSavedGoveeState() {
+      try {
+        const key = localStorage.getItem("tinyair_govee_key") || "";
+        const devs = JSON.parse(localStorage.getItem("tinyair_govee_devs") || "[]");
+        return { key, devs };
+      } catch {
+        return { key: "", devs: [] };
+      }
+    }
+
+    function renderGoveeDeviceList() {
+      const listEl = document.getElementById("goveeDevList");
+      if (!loadedGoveeDevices.length) {
+        listEl.style.display = "none";
+        return;
+      }
+      listEl.style.display = "block";
+      listEl.innerHTML = "";
+      loadedGoveeDevices.forEach((d, idx) => {
+        const row = document.createElement("label");
+        row.className = "dev-item";
+        row.innerHTML = `
+          <input type="checkbox" ${d.selected ? "checked" : ""} />
+          <div>
+            <b>${d.deviceName || "Govee Gerät"}</b>
+            <span class="dev-meta">Modell: ${d.sku} · ID: ${d.device}</span>
+          </div>
+        `;
+        row.querySelector("input").onchange = (e) => {
+          loadedGoveeDevices[idx].selected = e.target.checked;
+        };
+        listEl.appendChild(row);
+      });
+    }
+
+    async function fetchGoveeDevicesFromApi() {
+      const key = document.getElementById("goveeKeyInput").value.trim();
+      const statusEl = document.getElementById("goveeStatus");
+      if (!key) {
+        statusEl.textContent = "Bitte zuerst deinen Govee API-Key eingeben.";
+        return;
+      }
+      statusEl.textContent = "Suche Govee-Geräte...";
+
+      try {
+        const res = await fetch("https://openapi.api.govee.com/router/api/v1/user/devices", {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            "Govee-API-Key": key
+          }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} (API-Key prüfen)`);
+        const json = await res.json();
+        const rawList = Array.isArray(json.data) ? json.data : [];
+
+        if (!rawList.length) {
+          statusEl.textContent = "Keine Geräte in diesem Govee-Konto gefunden.";
+          return;
+        }
+
+        const prev = loadSavedGoveeState().devs;
+        const prevSelectedIds = new Set(prev.filter(p => p.selected).map(p => p.device));
+
+        loadedGoveeDevices = rawList.map((item) => {
+          const isPurifier = String(item.type || "").includes("air_purifier") ||
+                             String(item.sku || "").startsWith("H712");
+          return {
+            device: item.device,
+            sku: item.sku,
+            deviceName: item.deviceName || item.sku,
+            selected: prevSelectedIds.size > 0 ? prevSelectedIds.has(item.device) : isPurifier
+          };
+        });
+
+        statusEl.textContent = `${loadedGoveeDevices.length} Gerät(e) gefunden – wähle deine Luftreiniger aus:`;
+        renderGoveeDeviceList();
+      } catch (e) {
+        statusEl.textContent = "Abruf fehlgeschlagen: " + e.message;
+      }
+    }
+
+    async function syncGoveeConfigToEsp() {
+      if (!rxChar) return false;
+      const { key, devs } = loadSavedGoveeState();
+      if (!key) return false;
+      const selected = devs.filter(d => d.selected).slice(0, 6);
+      const packed = selected.map(d => `${d.device}@${d.sku}`).join(";");
+      await sendBleLine(`P:${key}|${packed}\n`);
+      return true;
     }
 
     function initMap() {
@@ -614,9 +747,6 @@
       }
     }
 
-    // =========================================================
-    // SMOOTH BLUETOOTH (AUTO-CONNECT, RECONNECT & QUEUE)
-    // =========================================================
     function sendBleLine(line) {
       if (!rxChar) return Promise.resolve();
       const data = new TextEncoder().encode(line);
@@ -691,6 +821,8 @@
         }
 
         setBleUi("ok", "Verbunden");
+
+        await syncGoveeConfigToEsp();
 
         if (hasGps) {
           const hd = userHeading != null ? `,${Math.round(userHeading)}` : "";
@@ -1006,27 +1138,50 @@
     };
 
     const modal = document.getElementById("setupModal");
+    document.getElementById("fetchGoveeBtn").onclick = fetchGoveeDevicesFromApi;
+
     document.getElementById("setupBtn").onclick = () => {
+      const gState = loadSavedGoveeState();
+      document.getElementById("goveeKeyInput").value = gState.key;
+      loadedGoveeDevices = gState.devs;
+      document.getElementById("goveeStatus").textContent = loadedGoveeDevices.length
+        ? `${loadedGoveeDevices.filter(d => d.selected).length} Luftreiniger aktiv ausgewählt:`
+        : "";
+      renderGoveeDeviceList();
+
       const cfg = getSavedFirebaseConfig();
       document.getElementById("fbInput").value = cfg ? JSON.stringify(cfg, null, 2) : "";
       document.getElementById("orsInput").value = getOrsKey();
       modal.style.display = "flex";
     };
+
     document.getElementById("closeModalBtn").onclick = () => { modal.style.display = "none"; };
-    document.getElementById("saveModalBtn").onclick = () => {
+
+    document.getElementById("saveModalBtn").onclick = async () => {
+      const gKey = document.getElementById("goveeKeyInput").value.trim();
       const fbRaw = document.getElementById("fbInput").value.trim();
       const orsRaw = document.getElementById("orsInput").value.trim();
+
       if (fbRaw) {
         try {
           JSON.parse(fbRaw);
           localStorage.setItem("tinyair_fb_cfg", fbRaw);
         } catch {
-          alert("Bitte gültiges JSON eingeben.");
+          alert("Bitte gültiges JSON für Firebase eingeben.");
           return;
         }
       }
       localStorage.setItem("tinyair_ors_key", orsRaw);
-      location.reload();
+      localStorage.setItem("tinyair_govee_key", gKey);
+      localStorage.setItem("tinyair_govee_devs", JSON.stringify(loadedGoveeDevices));
+
+      modal.style.display = "none";
+
+      if (rxChar) {
+        await syncGoveeConfigToEsp();
+      } else if (gKey) {
+        alert("Gespeichert! Sobald du deinen ESP32 verbindest, werden deine Luftreiniger automatisch übertragen.");
+      }
     };
 
     initMap();
