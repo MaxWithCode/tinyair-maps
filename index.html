@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>TinyAir Maps</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    :root {
+      --g-blue: #1a73e8;
+      --g-blue-dk: #1557b0;
+      --g-green: #1e8e3e;
+      --g-amber: #f9ab00;
+      --g-red: #d93025;
+      --card: #ffffff;
+      --txt: #202124;
+      --mut: #5f6368;
+      --line: #e8eaed;
+      --shadow: 0 2px 6px rgba(60,64,67,.28), 0 1px 2px rgba(60,64,67,.16);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      height: 100dvh;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: var(--txt);
+      background: #e5e3df;
+    }
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+
+    /* Obere Suchleiste & Status-Chips */
+    .top-float {
+      position: fixed;
+      top: max(10px, env(safe-area-inset-top));
+      left: 10px;
+      right: 10px;
+      z-index: 1000;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 540px;
+      margin: 0 auto;
+    }
+    .search-pill {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card);
+      border-radius: 28px;
+      padding: 8px 12px 8px 14px;
+      box-shadow: var(--shadow);
+    }
+    .g-pin { width: 18px; height: 18px; flex: none; fill: var(--g-red); }
+    .search-pill input {
+      flex: 1;
+      border: 0;
+      outline: none;
+      font-size: 15px;
+      color: var(--txt);
+      background: transparent;
+      min-width: 0;
+    }
+    .search-pill input::placeholder { color: var(--mut); }
+    .btn-go {
+      border: 0;
+      background: var(--g-blue);
+      color: #fff;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 7px 13px;
+      border-radius: 20px;
+      cursor: pointer;
+    }
+    .btn-go:active { background: var(--g-blue-dk); }
+
+    .chip-row {
+      pointer-events: auto;
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+    .chip-row::-webkit-scrollbar { display: none; }
+    .chip {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--card);
+      color: var(--txt);
+      border: 0;
+      border-radius: 20px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
+    .dot.ok { background: var(--g-green); }
+    .dot.warn { background: var(--g-amber); }
+    .dot.bad { background: var(--g-red); }
+
+    /* Suchergebnisse Dropdown */
+    .results-box {
+      pointer-events: auto;
+      background: var(--card);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+      display: none;
+    }
+    .res-item {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+    .res-item:last-child { border-bottom: 0; }
+    .res-item:active { background: #f1f3f4; }
+    .res-sub { display: block; font-size: 11.5px; color: var(--mut); margin-top: 2px; }
+
+    /* Warnbanner bei Smog / CO2 Hotspot */
+    .warn-banner {
+      pointer-events: auto;
+      display: none;
+      background: #fce8e6;
+      border: 1px solid #f6aea9;
+      color: #a50e0e;
+      border-radius: 14px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.35;
+      box-shadow: var(--shadow);
+    }
+    .warn-banner.clean {
+      background: #e6f4ea;
+      border-color: #a8dab5;
+      color: #137333;
+    }
+    .warn-title { font-weight: 700; display: block; margin-bottom: 2px; }
+
+    /* Rechte Floating-Buttons */
+    .fab-col {
+      position: fixed;
+      right: 12px;
+      bottom: 175px;
+      z-index: 950;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .fab {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--card);
+      color: var(--txt);
+      box-shadow: var(--shadow);
+      font-size: 18px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    /* Untere Live-Telemetrie & Routen-Karte */
+    .bottom-card {
+      position: fixed;
+      left: 10px;
+      right: 10px;
+      bottom: max(10px, env(safe-area-inset-bottom));
+      z-index: 1000;
+      max-width: 540px;
+      margin: 0 auto;
+      background: var(--card);
+      border-radius: 20px;
+      padding: 12px 14px;
+      box-shadow: var(--shadow);
+    }
+    .sensor-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      text-align: center;
+    }
+    .s-box {
+      background: #f8f9fa;
+      border-radius: 12px;
+      padding: 7px 6px;
+    }
+    .s-lbl { font-size: 11px; color: var(--mut); display: block; }
+    .s-val { font-size: 16px; font-weight: 700; margin-top: 2px; display: block; }
+    .s-unit { font-size: 10.5px; font-weight: 500; color: var(--mut); }
+
+    .route-bar {
+      display: none;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .route-info { min-width: 0; flex: 1; }
+    .route-name {
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .route-meta { font-size: 12px; color: var(--mut); margin-top: 2px; }
+    .route-actions { display: flex; gap: 6px; flex: none; }
+    .btn-sm {
+      border: 0;
+      border-radius: 18px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-send { background: var(--g-green); color: #fff; }
+    .btn-stop { background: #f1f3f4; color: var(--txt); }
+
+    /* Modal fuer Firebase & OpenRouteService Einstellungen */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(32,33,36,.55);
+      z-index: 2000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+    .modal {
+      background: var(--card);
+      width: 100%;
+      max-width: 460px;
+      max-height: 88dvh;
+      overflow-y: auto;
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+    .modal h3 { margin: 0 0 6px; font-size: 17px; }
+    .modal p { margin: 0 0 12px; font-size: 12.5px; color: var(--mut); line-height: 1.4; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+    .field input, .field textarea {
+      width: 100%;
+      border: 1px solid #dadce0;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .modal-btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="top-float">
+    <div class="search-pill">
+      <svg class="g-pin" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 010-5 2.5 2.5 0 010 5z"/></svg>
+      <input id="searchInput" type="text" placeholder="Ziel suchen oder auf Karte tippen..." autocomplete="off" />
+      <button id="searchBtn" class="btn-go">Los</button>
+    </div>
+
+    <div class="chip-row">
+      <button id="bleBtn" class="chip"><span id="bleDot" class="dot"></span><span id="bleTxt">TinyAir verbinden</span></button>
+      <button id="cloudBtn" class="chip"><span id="cloudDot" class="dot"></span><span id="cloudTxt">24h-Cloud: Lokal</span></button>
+      <button id="profileBtn" class="chip">🚶 Zu Fuß</button>
+      <button id="setupBtn" class="chip">⚙️ Setup</button>
+    </div>
+
+    <div id="resultsBox" class="results-box"></div>
+    <div id="warnBanner" class="warn-banner"></div>
+  </div>
+
+  <div class="fab-col">
+    <button id="locateBtn" class="fab" title="Mein Standort">📍</button>
+    <button id="legendBtn" class="fab" title="Grenzwerte">ℹ️</button>
+  </div>
+
+  <div class="bottom-card">
+    <div class="sensor-grid">
+      <div class="s-box">
+        <span class="s-lbl">Feinstaub PM2.5</span>
+        <span class="s-val" id="valPm">-- <span class="s-unit">µg/m³</span></span>
+      </div>
+      <div class="s-box">
+        <span class="s-lbl">Raum / Luft CO2</span>
+        <span class="s-val" id="valCo2">-- <span class="s-unit">ppm</span></span>
+      </div>
+      <div class="s-box">
+        <span class="s-lbl">24h-Messpunkte</span>
+        <span class="s-val" id="valPts">0 <span class="s-unit">aktiv</span></span>
+      </div>
+    </div>
+
+    <div id="routeBar" class="route-bar">
+      <div class="route-info">
+        <div id="routeName" class="route-name">Ziel</div>
+        <div id="routeMeta" class="route-meta">--</div>
+      </div>
+      <div class="route-actions">
+        <button id="resendBtn" class="btn-sm btn-send">An ESP32</button>
+        <button id="clearRouteBtn" class="btn-sm btn-stop">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Setup Modal -->
+  <div id="setupModal" class="modal-bg">
+    <div class="modal">
+      <h3>24h-Cloud &amp; Alternativrouten</h3>
+      <p>Hier kannst du deine kostenlose <b>Firebase-Config</b> (für gemeinsames 24h-Teilen von PM2.5 &amp; CO2) und optional einen <b>OpenRouteService API-Key</b> (für automatische Umfahrungen um Hotspots) eintragen.</p>
+      <div class="field">
+        <label>Firebase Config (JSON aus den Firebase-Projekteinstellungen)</label>
+        <textarea id="fbInput" rows="5" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."}'></textarea>
+      </div>
+      <div class="field">
+        <label>OpenRouteService API-Key (optional, für automatische Umleitung)</label>
+        <input id="orsInput" type="text" placeholder="5b3ce3597851110001cf6248..." />
+      </div>
+      <div class="modal-btns">
+        <button id="closeModalBtn" class="btn-sm btn-stop">Abbrechen</button>
+        <button id="saveModalBtn" class="btn-sm btn-send">Speichern &amp; Starten</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+    import {
+      getFirestore, collection, doc, setDoc, onSnapshot, query, where, Timestamp
+    } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+    // =========================================================
+    // OPTIONAL: HIER FEST EINTRAGEN (ODER IN DER APP UNTER SETUP)
+    // =========================================================
+    const HARDCODED_FIREBASE_CONFIG = null;
+    // Beispiel:
+    // const HARDCODED_FIREBASE_CONFIG = {
+    //   apiKey: "DEIN_API_KEY",
+    //   authDomain: "dein-projekt.firebaseapp.com",
+    //   projectId: "dein-projekt",
+    //   appId: "1:123456:web:abcdef"
+    // };
+    const HARDCODED_ORS_KEY = ""; // Optionaler OpenRouteService Key
+
+    // Schwellenwerte fuer Warnungen & Farben (PM2.5 & CO2)
+    const PM_WARN = 13, PM_HIGH = 35;
+    const CO2_WARN = 1001, CO2_HIGH = 1400;
+    const TTL_MS = 24 * 60 * 60 * 1000; // exakt 24 Stunden
+
+    // BLE UUIDs (passend zum ESP32 TinyAir-Nav)
+    const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+    const CHAR_RX_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+    const CHAR_TX_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+
+    // Zustand
+    let userLat = 53.3672, userLon = 9.9823, userHeading = null, hasGps = false;
+    let livePm25 = null, liveCo2 = null, liveTemp = null, liveHum = null;
+    let bleDevice = null, rxChar = null, txChar = null, bleRxBuf = "";
+    let lastGpsSent = 0, lastCloudUpload = 0, lastUploadLat = 0, lastUploadLon = 0;
+    let travelMode = "foot"; // "foot" oder "bike"
+    let db = null;
+    let activeReadings = new Map(); // id -> { lat, lon, pm25, co2, t, h, ts }
+    let currentDestination = null;  // { lat, lon, name }
+    let activeRouteCoords = [];     // [[lat, lon], ...]
+
+    // =========================================================
+    // KARTE INITIALISIEREN
+    // =========================================================
+    const map = L.map("map", { zoomControl: false }).setView([userLat, userLon], 15);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(map);
+
+    const communityLayer = L.layerGroup().addTo(map);
+    const routeLayer = L.layerGroup().addTo(map);
+    const userMarker = L.circleMarker([userLat, userLon], {
+      radius: 8, color: "#fff", weight: 2.5, fillColor: "#1a73e8", fillOpacity: 1
+    }).addTo(map).bindPopup("Dein Standort");
+
+    // =========================================================
+    // HILFSFUNKTIONEN GEO & BEWERTUNG
+    // =========================================================
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = d => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1), dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    // Kuerzester Abstand eines Punktes P zu einer Linie AB in Metern
+    function pointToSegmentMeters(pLat, pLon, aLat, aLon, bLat, bLon) {
+      const cosLat = Math.cos(pLat * Math.PI / 180);
+      const px = pLon * 111320 * cosLat, py = pLat * 110540;
+      const ax = aLon * 111320 * cosLat, ay = aLat * 110540;
+      const bx = bLon * 111320 * cosLat, by = bLat * 110540;
+      const dx = bx - ax, dy = by - ay;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const cx = ax + t * dx, cy = ay + t * dy;
+      return Math.hypot(px - cx, py - cy);
+    }
+
+    function classifyAir(pm25, co2) {
+      const pm = Number(pm25) || 0;
+      const c2 = Number(co2) || 0;
+      if (pm >= PM_HIGH || c2 > CO2_HIGH) {
+        return { level: "high", color: "#d93025", label: "Hohe Belastung" };
+      }
+      if (pm >= PM_WARN || c2 >= CO2_WARN) {
+        return { level: "warn", color: "#f9ab00", label: "Erhöhte Werte" };
+      }
+      return { level: "good", color: "#1e8e3e", label: "Gute Luft" };
+    }
+
+    function formatAge(ts) {
+      const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
+      if (mins < 1) return "gerade eben";
+      if (mins < 60) return `vor ${mins} Min.`;
+      const hrs = Math.floor(mins / 60);
+      const rem = mins % 60;
+      return `vor ${hrs} Std. ${rem} Min.`;
+    }
+
+    // =========================================================
+    // 24H-DATENBANK (FIREBASE FIRESTORE + LOKALER SPEICHER)
+    // =========================================================
+    function getSavedFirebaseConfig() {
+      if (HARDCODED_FIREBASE_CONFIG) return HARDCODED_FIREBASE_CONFIG;
+      try {
+        const raw = localStorage.getItem("tinyair_fb_cfg");
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    }
+
+    function getOrsKey() {
+      return (HARDCODED_ORS_KEY || localStorage.getItem("tinyair_ors_key") || "").trim();
+    }
+
+    function loadLocalCache() {
+      try {
+        const raw = JSON.parse(localStorage.getItem("tinyair_local_pts") || "[]");
+        const cutoff = Date.now() - TTL_MS;
+        raw.filter(p => p.ts > cutoff).forEach(p => activeReadings.set(p.id, p));
+      } catch {}
+      renderCommunityPoints();
+    }
+
+    function saveLocalCache() {
+      const cutoff = Date.now() - TTL_MS;
+      const arr = Array.from(activeReadings.values()).filter(p => p.ts > cutoff);
+      localStorage.setItem("tinyair_local_pts", JSON.stringify(arr.slice(-300)));
+    }
+
+    function initCloud() {
+      loadLocalCache();
+      const cfg = getSavedFirebaseConfig();
+      const cloudDot = document.getElementById("cloudDot");
+      const cloudTxt = document.getElementById("cloudTxt");
+
+      if (!cfg || !cfg.projectId) {
+        cloudDot.className = "dot warn";
+        cloudTxt.textContent = "24h-Cloud: Lokal";
+        return;
+      }
+
+      try {
+        const app = initializeApp(cfg);
+        db = getFirestore(app);
+        cloudDot.className = "dot ok";
+        cloudTxt.textContent = "24h-Cloud: Live";
+
+        // Echtzeit-Listener auf alle Messpunkte der letzten 24 Stunden
+        const q = query(
+          collection(db, "air_readings"),
+          where("expireAt", ">", Timestamp.now())
+        );
+        onSnapshot(q, (snap) => {
+          const cutoff = Date.now() - TTL_MS;
+          activeReadings.clear();
+          snap.forEach((d) => {
+            const data = d.data();
+            if (data.ts && data.ts > cutoff) {
+              activeReadings.set(d.id, { id: d.id, ...data });
+            }
+          });
+          saveLocalCache();
+          renderCommunityPoints();
+          if (currentDestination) planRoute(currentDestination, false);
+        }, (err) => {
+          console.warn("Firestore Listener Fehler:", err);
+          cloudDot.className = "dot bad";
+          cloudTxt.textContent = "Cloud-Fehler";
+        });
+      } catch (e) {
+        console.error(e);
+        cloudDot.className = "dot bad";
+        cloudTxt.textContent = "Config ungültig";
+      }
+    }
+
+    // Entfernt abgelaufene Punkte (> 24h) alle 30 Sekunden automatisch
+    setInterval(() => {
+      const cutoff = Date.now() - TTL_MS;
+      let removed = false;
+      for (const [id, p] of activeReadings.entries()) {
+        if (p.ts <= cutoff) {
+          activeReadings.delete(id);
+          removed = true;
+        }
+      }
+      if (removed) {
+        saveLocalCache();
+        renderCommunityPoints();
+      }
+    }, 30000);
+
+    function renderCommunityPoints() {
+      communityLayer.clearLayers();
+      const cutoff = Date.now() - TTL_MS;
+      let count = 0;
+
+      activeReadings.forEach((p) => {
+        if (!p.ts || p.ts <= cutoff) return;
+        count++;
+        const info = classifyAir(p.pm25, p.co2);
+        const radius = info.level === "high" ? 11 : (info.level === "warn" ? 9 : 7);
+
+        const circle = L.circleMarker([p.lat, p.lon], {
+          radius,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: info.color,
+          fillOpacity: 0.85
+        });
+
+        const restStd = Math.max(1, Math.ceil((p.ts + TTL_MS - Date.now()) / 3600000));
+        circle.bindPopup(`
+          <b>${info.label}</b><br>
+          PM2.5: <b>${p.pm25 ?? "--"} µg/m³</b><br>
+          CO2: <b>${p.co2 ?? "--"} ppm</b><br>
+          ${p.t != null ? `Temp: ${p.t}°C · Luftf.: ${p.h ?? "--"}%<br>` : ""}
+          <small>Erfasst ${formatAge(p.ts)} (noch ~${restStd} Std. sichtbar)</small>
+        `);
+        circle.addTo(communityLayer);
+      });
+
+      document.getElementById("valPts").innerHTML = `${count} <span class="s-unit">aktiv</span>`;
+    }
+
+    async function maybeRecordMeasurement() {
+      if (!rxChar || !hasGps) return;
+      if (livePm25 === null && liveCo2 === null) return;
+
+      const now = Date.now();
+      const moved = haversineMeters(lastUploadLat, lastUploadLon, userLat, userLon);
+      // Alle 25 Sekunden oder alle 20 Meter Bewegung speichern
+      if (now - lastCloudUpload < 25000 && moved < 20) return;
+
+      lastCloudUpload = now;
+      lastUploadLat = userLat;
+      lastUploadLon = userLon;
+
+      // ~20-Meter-Rasterzelle, damit nahe Punkte sauber aktualisiert werden
+      const cellLat = Math.round(userLat * 5000);
+      const cellLon = Math.round(userLon * 5000);
+      const docId = `cell_${cellLat}_${cellLon}`;
+
+      
